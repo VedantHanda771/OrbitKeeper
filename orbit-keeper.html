@@ -1,0 +1,530 @@
+<title>Orbit Keeper</title>
+<meta name="claude:search" content="A fast arcade game on a canvas. You pilot a small satellite around a planet, hopping between three orbit lanes to collect glowing orbs and dodge drifting rocks. Chain orbs for a score multiplier, graze rocks for bonus points, and grab the white star to clear the sky. Playable with keyboard, mouse or touch. Similar to a one-button endless runner in space.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: full-screen canvas arena, HUD pinned top, one centered panel for start / pause / game over. */
+:root {
+  --bg: #0a0e1c;
+  --ink: #e9eefc;
+  --dim: #8b95b8;
+  --orb: #ffb547;
+  --rock: #ff6a5c;
+  --sat: #7be0ff;
+  --line: rgba(123, 224, 255, 0.18);
+  --display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --body: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.45 var(--body);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#app { position: relative; height: 100%; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+.hud {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  padding: 14px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+  pointer-events: none;
+}
+.hud > * { min-width: 0; }
+.score { font: 700 clamp(28px, 7vw, 44px)/1 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.sub { margin-top: 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-variant-numeric: tabular-nums; }
+.mult { color: var(--orb); font-weight: 600; }
+.right { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.lives { display: flex; gap: 6px; }
+.pip { width: 12px; height: 12px; border-radius: 50%; background: var(--sat); box-shadow: 0 0 10px var(--sat); transition: opacity .25s, transform .25s; }
+.pip.off { opacity: 0.18; box-shadow: none; transform: scale(0.7); }
+#mute {
+  pointer-events: auto; cursor: pointer; background: transparent; color: var(--dim);
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px;
+  font: 500 12px var(--body); letter-spacing: 0.06em; text-transform: uppercase;
+}
+#mute:hover { color: var(--ink); border-color: var(--sat); }
+#mute:focus-visible, #go:focus-visible { outline: 2px solid var(--sat); outline-offset: 2px; }
+
+.overlay {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px));
+  background: rgba(10, 14, 28, 0.35);
+}
+.overlay[hidden] { display: none; }
+.panel {
+  width: 100%; max-width: 360px; box-sizing: border-box; padding: 26px 24px 24px;
+  background: rgba(12, 17, 36, 0.82); border: 1px solid var(--line); border-radius: 14px;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+h1 { margin: 0 0 6px; font: 700 clamp(30px, 8vw, 40px)/1.05 var(--display); letter-spacing: -0.02em; text-wrap: balance; }
+.lede { margin: 0 0 18px; color: var(--dim); }
+.legend { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.legend li { display: flex; align-items: center; gap: 10px; }
+.dot { flex: none; width: 12px; height: 12px; border-radius: 50%; }
+.dot.orb { background: var(--orb); box-shadow: 0 0 8px var(--orb); }
+.dot.rock { background: var(--rock); border-radius: 3px; transform: rotate(20deg); }
+.dot.nova { background: #fff; box-shadow: 0 0 10px #fff; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); border-radius: 0; }
+.keys { margin: 0 0 20px; padding: 12px 14px; border-radius: 10px; background: rgba(123, 224, 255, 0.06); font-size: 13px; color: var(--dim); display: grid; gap: 4px; }
+.keys b { color: var(--ink); font-weight: 600; }
+.stats { display: flex; gap: 24px; margin: 0 0 20px; }
+.stats div { min-width: 0; }
+.stats .k { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.stats .v { font: 700 28px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+#go {
+  width: 100%; cursor: pointer; border: 0; border-radius: 10px; padding: 13px 16px;
+  background: var(--sat); color: #04202b; font: 700 16px var(--display); letter-spacing: 0.02em;
+}
+#go:hover { filter: brightness(1.08); }
+#go:active { transform: translateY(1px); }
+</style>
+
+<div id="app">
+  <canvas id="c" aria-label="Orbit Keeper game arena"></canvas>
+
+  <div class="hud">
+    <div>
+      <div class="score" id="score">0</div>
+      <div class="sub"><span id="mult" class="mult">x1</span> &nbsp;·&nbsp; Best <span id="best">0</span></div>
+    </div>
+    <div class="right">
+      <div class="lives" id="lives" aria-label="Lives"></div>
+      <button id="mute" type="button">Sound on</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="ov">
+    <div class="panel">
+      <h1 id="ovT">Orbit Keeper</h1>
+      <p class="lede" id="ovP">Hold your orbit. Grab the glow. Slip past the rocks.</p>
+      <div id="ovBody">
+        <ul class="legend">
+          <li><span class="dot orb"></span>Orbs score points. Chain them for a bigger multiplier.</li>
+          <li><span class="dot rock"></span>Rocks cost a life. Grazing one pays a bonus.</li>
+          <li><span class="dot nova"></span>The white star blasts every rock out of the sky.</li>
+        </ul>
+        <div class="keys">
+          <div><b>Tap right / W / ↑ / →</b> move to the outer lane</div>
+          <div><b>Tap left / S / ↓ / ←</b> move to the inner lane</div>
+          <div><b>Space</b> one-button mode: hop out, then back in</div>
+        </div>
+      </div>
+      <div class="stats" id="ovStats" hidden>
+        <div><div class="k">Score</div><div class="v" id="ovScore">0</div></div>
+        <div><div class="k">Best</div><div class="v" id="ovBest">0</div></div>
+      </div>
+      <button id="go" type="button">Launch</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const $ = (id) => document.getElementById(id);
+  const ui = { score: $('score'), mult: $('mult'), best: $('best'), lives: $('lives'), ov: $('ov'), ovT: $('ovT'), ovP: $('ovP'), ovBody: $('ovBody'), ovStats: $('ovStats'), ovScore: $('ovScore'), ovBest: $('ovBest'), go: $('go'), mute: $('mute') };
+
+  const TAU = Math.PI * 2;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const wrap = (a) => { a %= TAU; if (a > Math.PI) a -= TAU; if (a < -Math.PI) a += TAU; return a; };
+
+  // ---------- storage (best score) ----------
+  const KEY = 'orbit-keeper-best';
+  let best = 0;
+  try { best = parseInt(localStorage.getItem(KEY) || '0', 10) || 0; } catch (e) {}
+  const saveBest = () => { try { localStorage.setItem(KEY, String(best)); } catch (e) {} };
+
+  // ---------- audio ----------
+  let ac = null, muted = false;
+  function audio() {
+    if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ac = null; } }
+    if (ac && ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  function tone(f0, f1, dur, type, vol) {
+    if (muted || !ac) return;
+    try {
+      const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(f0, t);
+      if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      g.gain.setValueAtTime(vol || 0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(ac.destination);
+      o.start(t); o.stop(t + dur + 0.02);
+    } catch (e) {}
+  }
+
+  // ---------- geometry ----------
+  let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, maxR = 0, planetR = 0, S = 1, lanes = [0, 0, 0];
+  function resize() {
+    const r = cv.getBoundingClientRect();
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = r.width; H = r.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx = W / 2; cy = H / 2 + 8;
+    maxR = Math.min(W, H) / 2 - 14;
+    planetR = maxR * 0.27;
+    S = Math.max(0.55, Math.min(1.25, maxR / 250));
+    const gap = (maxR - planetR) / 3.5;
+    lanes = [0, 1, 2].map((i) => planetR + gap * (0.85 + i));
+  }
+  window.addEventListener('resize', resize);
+
+  // ---------- stars ----------
+  const stars = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random(), r: rand(0.4, 1.5), p: rand(0, TAU), s: rand(0.6, 2) }));
+
+  // ---------- state ----------
+  let st = 'ready'; // ready | play | pause | over
+  let t = 0, score = 0, lives = 3, combo = 0, mult = 1;
+  let pa = -Math.PI / 2, pr = 0, lane = 1, w = 1.4, inv = 0, shake = 0, spawnR = 1, spawnO = 0.4, clock = 0;
+  let ents = [], parts = [], floats = [], rings = [], trail = [];
+
+  function reset() {
+    t = 0; score = 0; lives = 3; combo = 0; mult = 1; lane = 1; w = 1.4; inv = 0; shake = 0;
+    spawnR = 1.2; spawnO = 0.5; ents = []; parts = []; floats = []; rings = []; trail = [];
+    pr = lanes[1];
+    drawLives(); drawHud(true);
+  }
+
+  function drawLives() {
+    ui.lives.innerHTML = '';
+    for (let i = 0; i < 3; i++) {
+      const d = document.createElement('div');
+      d.className = 'pip' + (i < lives ? '' : ' off');
+      ui.lives.appendChild(d);
+    }
+  }
+  let lastScore = -1, lastMult = -1, lastBest = -1;
+  function drawHud(force) {
+    const s = Math.floor(score);
+    if (force || s !== lastScore) { ui.score.textContent = s.toLocaleString(); lastScore = s; }
+    if (force || mult !== lastMult) { ui.mult.textContent = 'x' + mult; lastMult = mult; }
+    if (force || best !== lastBest) { ui.best.textContent = best.toLocaleString(); lastBest = best; }
+  }
+
+  // ---------- spawning ----------
+  function spawnRock() {
+    const l = Math.floor(Math.random() * 3);
+    const ang = pa + rand(2.3, 4.2);
+    // never wall off all three lanes
+    const others = new Set();
+    for (const e of ents) if (e.k === 'rock' && e.lane !== l && Math.abs(wrap(e.ang - ang)) < 0.75) others.add(e.lane);
+    if (others.size >= 2) return;
+    const retro = Math.random() < 0.72;
+    const shape = Array.from({ length: 9 }, () => rand(0.72, 1.1));
+    ents.push({ k: 'rock', lane: l, ang, w: retro ? -rand(0.4, 1.0) : w * rand(0.2, 0.5), rad: rand(11, 17) * S, rot: rand(0, TAU), rs: rand(-2, 2), shape, age: 0, near: false });
+  }
+  function spawnOrbs() {
+    if (ents.filter((e) => e.k !== 'rock').length > 14) return;
+    const l = Math.floor(Math.random() * 3);
+    const ang = pa + rand(1.6, 3.6);
+    if (Math.random() < 0.09) {
+      ents.push({ k: 'nova', lane: l, ang, w: 0, rad: 11 * S, age: 0 });
+      return;
+    }
+    const n = 3 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < n; i++) ents.push({ k: 'orb', lane: l, ang: ang + i * 0.2, w: 0, rad: 7 * S, age: 0, ph: rand(0, TAU) });
+  }
+
+  // ---------- fx ----------
+  function burst(x, y, col, n, sp) {
+    for (let i = 0; i < n; i++) {
+      const a = rand(0, TAU), v = rand(0.3, 1) * sp;
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.35, 0.8), max: 0.8, col, size: rand(1.5, 3.2) * S });
+    }
+  }
+  const say = (x, y, txt, col) => floats.push({ x, y, txt, col, life: 0.9 });
+
+  // ---------- game actions ----------
+  function move(dir) {
+    if (st !== 'play') return;
+    const n = Math.max(0, Math.min(2, lane + dir));
+    if (n !== lane) { lane = n; tone(260 + lane * 70, 340 + lane * 90, 0.09, 'triangle', 0.05); }
+  }
+  function hop() { move(lane < 2 ? 1 : -1); }
+
+  function hit(e, x, y) {
+    lives--; combo = 0; mult = 1; inv = 1.6; shake = 14;
+    burst(x, y, '#ff6a5c', 26, 220); burst(x, y, '#ffd9a0', 10, 140);
+    tone(150, 45, 0.45, 'sawtooth', 0.12);
+    e.dead = true;
+    drawLives();
+    if (lives <= 0) gameOver();
+  }
+
+  function gameOver() {
+    st = 'over';
+    const s = Math.floor(score);
+    if (s > best) { best = s; saveBest(); }
+    drawHud(true);
+    ui.ovT.textContent = 'Signal lost';
+    ui.ovP.textContent = s >= best && s > 0 ? 'New best. Nicely flown.' : 'The rocks win this round.';
+    ui.ovBody.hidden = true;
+    ui.ovStats.hidden = false;
+    ui.ovScore.textContent = s.toLocaleString();
+    ui.ovBest.textContent = best.toLocaleString();
+    ui.go.textContent = 'Launch again';
+    setTimeout(() => { if (st === 'over') ui.ov.hidden = false; }, 700);
+  }
+
+  function start() {
+    audio();
+    if (st === 'pause') { st = 'play'; ui.ov.hidden = true; return; }
+    reset();
+    st = 'play';
+    ui.ov.hidden = true;
+    tone(330, 660, 0.25, 'triangle', 0.06);
+  }
+  function pause() {
+    if (st !== 'play') return;
+    st = 'pause';
+    ui.ovT.textContent = 'Paused';
+    ui.ovP.textContent = 'Your orbit is holding steady.';
+    ui.ovBody.hidden = true; ui.ovStats.hidden = true;
+    ui.go.textContent = 'Resume';
+    ui.ov.hidden = false;
+  }
+
+  // ---------- update ----------
+  function update(dt) {
+    if (st !== 'play') {
+      pa += 0.55 * dt; pr += (lanes[1] - pr) * Math.min(1, dt * 4);
+      return;
+    }
+    t += dt;
+    w = Math.min(3.0, 1.45 + t * 0.016);
+    pa += w * dt;
+    pr += (lanes[lane] - pr) * Math.min(1, dt * 9);
+    score += dt * 3;
+    inv -= dt;
+
+    spawnR -= dt; spawnO -= dt;
+    if (spawnR <= 0) { spawnRock(); spawnR = Math.max(0.5, 1.5 - t * 0.011) * rand(0.8, 1.2); }
+    if (spawnO <= 0) { spawnOrbs(); spawnO = rand(0.8, 1.4); }
+
+    const pRad = 8 * S;
+    const px = cx + Math.cos(pa) * pr, py = cy + Math.sin(pa) * pr;
+    trail.push({ x: px, y: py });
+    if (trail.length > 30) trail.shift();
+
+    for (const e of ents) {
+      e.age += dt;
+      e.ang += e.w * dt;
+      if (e.rs) e.rot += e.rs * dt;
+      const ex = cx + Math.cos(e.ang) * lanes[e.lane], ey = cy + Math.sin(e.ang) * lanes[e.lane];
+      e.x = ex; e.y = ey;
+      if (e.age < 0.4) continue;
+      const d = Math.hypot(ex - px, ey - py);
+      if (e.k === 'rock') {
+        if (d < pRad + e.rad * 0.9) { if (inv <= 0) hit(e, ex, ey); }
+        else if (!e.near && e.lane !== lane && inv <= 0 && d < pRad + e.rad + 16 * S) {
+          e.near = true; combo++;
+          mult = 1 + Math.min(7, Math.floor(combo / 4));
+          const pts = 25 * mult; score += pts;
+          say(px, py - 18, 'CLOSE +' + pts, '#7be0ff');
+          tone(880, 1100, 0.1, 'triangle', 0.05);
+        }
+      } else if (d < pRad + e.rad + 5 * S) {
+        e.dead = true;
+        if (e.k === 'orb') {
+          combo++; mult = 1 + Math.min(7, Math.floor(combo / 4));
+          const pts = 10 * mult; score += pts;
+          burst(ex, ey, '#ffb547', 9, 110);
+          say(ex, ey - 14, '+' + pts, '#ffb547');
+          tone(520 + Math.min(combo, 20) * 28, null, 0.12, 'sine', 0.07);
+        } else {
+          let n = 0;
+          for (const r of ents) if (r.k === 'rock' && !r.dead) { r.dead = true; n++; burst(r.x, r.y, '#ffffff', 12, 180); score += 30 * mult; }
+          rings.push({ x: px, y: py, r: 0, max: maxR * 1.3, life: 0.7 });
+          say(px, py - 22, n ? 'NOVA +' + 30 * n * mult : 'NOVA', '#ffffff');
+          shake = 6;
+          tone(220, 1200, 0.5, 'triangle', 0.1);
+        }
+      }
+    }
+    ents = ents.filter((e) => !e.dead && e.age < 16);
+
+    drawHud(false);
+  }
+
+  function updateFx(dt) {
+    for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.97; p.vy *= 0.97; p.life -= dt; }
+    parts = parts.filter((p) => p.life > 0);
+    for (const f of floats) { f.y -= 28 * dt; f.life -= dt; }
+    floats = floats.filter((f) => f.life > 0);
+    for (const r of rings) { r.r += (r.max / 0.7) * dt; r.life -= dt; }
+    rings = rings.filter((r) => r.life > 0);
+    shake = Math.max(0, shake - dt * 30);
+  }
+
+  // ---------- render ----------
+  function render() {
+    ctx.fillStyle = '#0a0e1c';
+    ctx.fillRect(0, 0, W, H);
+
+    for (const s of stars) {
+      const a = 0.3 + 0.5 * (0.5 + 0.5 * Math.sin(clock * s.s + s.p));
+      ctx.fillStyle = 'rgba(210,225,255,' + a.toFixed(3) + ')';
+      ctx.fillRect(s.x * W, s.y * H, s.r, s.r);
+    }
+
+    ctx.save();
+    if (shake > 0) ctx.translate(rand(-shake, shake) * 0.5, rand(-shake, shake) * 0.5);
+
+    // lane rings
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 3; i++) {
+      const on = st === 'play' && i === lane;
+      ctx.strokeStyle = on ? 'rgba(123,224,255,0.34)' : 'rgba(123,224,255,0.12)';
+      ctx.setLineDash(on ? [] : [4, 7]);
+      ctx.beginPath(); ctx.arc(cx, cy, lanes[i], 0, TAU); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // planet
+    const glow = ctx.createRadialGradient(cx, cy, planetR * 0.9, cx, cy, planetR * 1.7);
+    glow.addColorStop(0, 'rgba(70,150,200,0.35)'); glow.addColorStop(1, 'rgba(70,150,200,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, planetR * 1.7, 0, TAU); ctx.fill();
+    const body = ctx.createRadialGradient(cx - planetR * 0.4, cy - planetR * 0.4, planetR * 0.1, cx, cy, planetR);
+    body.addColorStop(0, '#5fb4c9'); body.addColorStop(0.55, '#2b6a8c'); body.addColorStop(1, '#10243f');
+    ctx.fillStyle = body; ctx.beginPath(); ctx.arc(cx, cy, planetR, 0, TAU); ctx.fill();
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, planetR, 0, TAU); ctx.clip();
+    ctx.strokeStyle = 'rgba(200,240,255,0.14)'; ctx.lineWidth = 2 * S;
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.ellipse(cx + Math.sin(clock * 0.15) * 6, cy + i * planetR * 0.32, planetR * 1.2, planetR * 0.14, 0, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // entities
+    for (const e of ents) {
+      if (e.x === undefined) continue;
+      const fade = Math.min(1, e.age / 0.4);
+      ctx.globalAlpha = fade;
+      if (e.k === 'orb') {
+        const pulse = 1 + 0.18 * Math.sin(clock * 5 + e.ph);
+        ctx.shadowColor = '#ffb547'; ctx.shadowBlur = 14;
+        ctx.fillStyle = '#ffb547';
+        ctx.beginPath(); ctx.arc(e.x, e.y, e.rad * pulse, 0, TAU); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#fff1cf';
+        ctx.beginPath(); ctx.arc(e.x - e.rad * 0.25, e.y - e.rad * 0.25, e.rad * 0.35, 0, TAU); ctx.fill();
+      } else if (e.k === 'nova') {
+        const r = e.rad * (1 + 0.15 * Math.sin(clock * 6));
+        ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(clock * 1.5);
+        ctx.shadowColor = '#fff'; ctx.shadowBlur = 18; ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) { const rr = i % 2 ? r * 0.38 : r * 1.25; const a = (i / 8) * TAU; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+        ctx.closePath(); ctx.fill(); ctx.restore();
+      } else {
+        ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(e.rot);
+        ctx.fillStyle = '#ff6a5c'; ctx.strokeStyle = '#ffb3a6'; ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        e.shape.forEach((m, i) => { const a = (i / e.shape.length) * TAU; const x = Math.cos(a) * e.rad * m, y = Math.sin(a) * e.rad * m; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = 'rgba(120,20,20,0.35)';
+        ctx.beginPath(); ctx.arc(e.rad * 0.25, -e.rad * 0.2, e.rad * 0.28, 0, TAU); ctx.fill();
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+    }
+
+    // novas rings
+    for (const r of rings) {
+      ctx.strokeStyle = 'rgba(255,255,255,' + Math.max(0, r.life / 0.7).toFixed(3) + ')';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, TAU); ctx.stroke();
+    }
+
+    // player
+    if (st !== 'over') {
+      const px = cx + Math.cos(pa) * pr, py = cy + Math.sin(pa) * pr;
+      for (let i = 0; i < trail.length; i++) {
+        const k = i / trail.length;
+        ctx.fillStyle = 'rgba(123,224,255,' + (k * 0.35).toFixed(3) + ')';
+        ctx.beginPath(); ctx.arc(trail[i].x, trail[i].y, 4 * S * k, 0, TAU); ctx.fill();
+      }
+      const blink = inv > 0 && Math.floor(clock * 14) % 2 === 0;
+      if (!blink) {
+        ctx.save(); ctx.translate(px, py); ctx.rotate(pa + Math.PI / 2);
+        ctx.shadowColor = '#7be0ff'; ctx.shadowBlur = 16; ctx.fillStyle = '#e9fbff';
+        ctx.beginPath();
+        ctx.moveTo(11 * S, 0); ctx.lineTo(-8 * S, -7 * S); ctx.lineTo(-4 * S, 0); ctx.lineTo(-8 * S, 7 * S);
+        ctx.closePath(); ctx.fill();
+        ctx.restore(); ctx.shadowBlur = 0;
+      }
+    }
+
+    // particles + floating text
+    for (const p of parts) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.col;
+      ctx.fillRect(p.x, p.y, p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+    ctx.font = '700 ' + Math.round(14 * Math.max(0.85, S)) + 'px "Space Grotesk", sans-serif';
+    ctx.textAlign = 'center';
+    for (const f of floats) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, f.life / 0.5));
+      ctx.fillStyle = f.col;
+      ctx.fillText(f.txt, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  // ---------- loop ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now; clock += dt;
+    update(dt); updateFx(dt); render();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- input ----------
+  window.addEventListener('keydown', (e) => {
+    const k = e.key;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(k)) e.preventDefault();
+    if (st !== 'play') {
+      if (k === ' ' || k === 'Enter') { if (document.activeElement !== ui.go) start(); }
+      return;
+    }
+    if (e.repeat) return;
+    if (k === 'ArrowUp' || k === 'ArrowRight' || k === 'w' || k === 'W' || k === 'd' || k === 'D') move(1);
+    else if (k === 'ArrowDown' || k === 'ArrowLeft' || k === 's' || k === 'S' || k === 'a' || k === 'A') move(-1);
+    else if (k === ' ') hop();
+    else if (k === 'p' || k === 'P' || k === 'Escape') pause();
+  });
+  cv.addEventListener('pointerdown', (e) => {
+    if (st !== 'play') return;
+    const r = cv.getBoundingClientRect();
+    move(e.clientX - r.left < r.width / 2 ? -1 : 1);
+  });
+  ui.go.addEventListener('click', start);
+  ui.mute.addEventListener('click', () => {
+    muted = !muted;
+    ui.mute.textContent = muted ? 'Sound off' : 'Sound on';
+    if (!muted) audio();
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+  window.addEventListener('blur', pause);
+
+  // ---------- boot ----------
+  resize();
+  pr = lanes[1];
+  drawLives(); drawHud(true);
+  requestAnimationFrame(frame);
+})();
+</script>
